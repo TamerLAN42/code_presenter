@@ -1,10 +1,21 @@
 import gzip
 import json
+import sys
 import tkinter as tk
+from pathlib import Path
 from tkinter import messagebox, ttk
 
 TITLE = "Презентатор обследований МСЭ"
-DATA_PATH = "mse_valid.dat"
+
+
+def _app_dir() -> Path:
+    """Папка рядом с .exe (в frozen-режиме) или со скриптом."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+DATA_PATH = _app_dir() / "mse_valid.dat"
 
 # Таблица перевода русской раскладки в английскую (для str.translate)
 _TRANSLIT_TABLE = str.maketrans({
@@ -30,7 +41,7 @@ def transliterate(text: str) -> str:
     return text.translate(_TRANSLIT_TABLE)
 
 
-def load_index(data_path: str = DATA_PATH) -> dict:
+def load_index(data_path: Path = DATA_PATH) -> dict:
     """Загружает индекс: код МКБ -> множество обследований из .dat (gzip+JSON)."""
     with gzip.open(data_path, "rt", encoding="utf-8") as f:
         payload = json.load(f)
