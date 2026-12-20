@@ -1,143 +1,218 @@
-import tkinter as tk
-import csv
 import ast
+import csv
+import json
+import os
+import pickle
+import tkinter as tk
+from tkinter import messagebox, ttk
 
-title = "Презентатор обследований МСЭ"
+TITLE = "Презентатор обследований МСЭ"
+CSV_PATH = "mse_valid.csv"
+CACHE_PATH = "mse_valid.cache.pkl"
 
-# Создаем основное окно
-root = tk.Tk()
-root.title(title)
-root.geometry("700x700")
-
-# Создаем рамку для кнопок
-button_frame = tk.Frame(root)
-button_frame.grid(row=0, column=0, padx=10, pady=10)  # Размещаем рамку в первой строке и первом столбце
-
-# Создаем текстовое поле для ввода
-entry = tk.Entry(root, width=40)
-entry.grid(row=0, column=1, padx=10, pady=10)  # Размещаем текстовое поле в первой строке и втором столбце
-
-# Настраиваем растяжение для строки и колонки с полем вывода
-root.grid_columnconfigure(0, weight=1)
-root.grid_rowconfigure(2, weight=1)
-
-# Создаем текстовое поле для вывода результатов
-output_text = tk.Text(root, width=40, height=20)
-output_text.grid(row=2, column=0, columnspan=2, padx=10, pady=10, sticky='nsew')  # Поле вывода на всю ширину
-
-# Загружаем данные и строим индекс: код МКБ -> множество обследований.
-# Это устраняет дубликаты и делает поиск O(1) вместо линейного перебора.
-codes_index = {}
-with open('mse_valid.csv', mode='r', newline='', encoding='utf-8') as csvfile:
-    csvreader = csv.DictReader(csvfile)
-    for row in csvreader:
-        mkb = row['mkb']
-        exams = ast.literal_eval(row['code'])
-        bucket = codes_index.setdefault(mkb, set())
-        bucket.update(exams)
-
-# Инициализируем пустое множество для хранения подходящих обследований
-match_obs = set()
-code_buffer = []     # Все введённые коды заносим в список. Потом пользователя лицом будем в это тыкать
-
-# Функция для перевода на английскую раскладку
-def transliterate(text):
-    rus_to_eng = {
-        'а': 'f', 'б': ',', 'в': 'd', 'г': 'u', 'д': 'l',
-        'е': 't', 'ё': '`', 'ж': ';', 'з': 'p', 'и': 'b',
-        'й': 'q', 'к': 'r', 'л': 'k', 'м': 'v', 'н': 'y',
-        'о': 'j', 'п': 'g', 'р': 'h', 'с': 'c', 'т': 'n',
-        'у': 'e', 'ф': 'a', 'х': '[', 'ц': 'w', 'ч': 'x',
-        'ш': 'i', 'щ': 'o', 'ъ': ']', 'ы': 's', 'ь': 'm',
-        'э': "'", 'ю': '.', 'я': 'z'
-    }
-
-    # Для поддержки заглавных букв добавляем их в словарь
-    rus_to_eng.update({k.upper(): v.upper() for k, v in rus_to_eng.items()})
-
-    # Трансформация текста
-    transformed_text = ''.join(rus_to_eng.get(char, char) for char in text)
-    return transformed_text
+# Таблица перевода русской раскладки в английскую (для str.translate)
+_TRANSLIT_TABLE = str.maketrans({
+    'а': 'f', 'б': ',', 'в': 'd', 'г': 'u', 'д': 'l',
+    'е': 't', 'ё': '`', 'ж': ';', 'з': 'p', 'и': 'b',
+    'й': 'q', 'к': 'r', 'л': 'k', 'м': 'v', 'н': 'y',
+    'о': 'j', 'п': 'g', 'р': 'h', 'с': 'c', 'т': 'n',
+    'у': 'e', 'ф': 'a', 'х': '[', 'ц': 'w', 'ч': 'x',
+    'ш': 'i', 'щ': 'o', 'ъ': ']', 'ы': 's', 'ь': 'm',
+    'э': "'", 'ю': '.', 'я': 'z',
+    'А': 'F', 'Б': ',', 'В': 'D', 'Г': 'U', 'Д': 'L',
+    'Е': 'T', 'Ё': '`', 'Ж': ';', 'З': 'P', 'И': 'B',
+    'Й': 'Q', 'К': 'R', 'Л': 'K', 'М': 'V', 'Н': 'Y',
+    'О': 'J', 'П': 'G', 'Р': 'H', 'С': 'C', 'Т': 'N',
+    'У': 'E', 'Ф': 'A', 'Х': '[', 'Ц': 'W', 'Ч': 'X',
+    'Ш': 'I', 'Щ': 'O', 'Ъ': ']', 'Ы': 'S', 'Ь': 'M',
+    'Э': "'", 'Ю': '.', 'Я': 'Z',
+})
 
 
-# Функция для вывода текста в графическое окно
-def display_output(text):
-    output_text.insert(tk.END, text + "\n")
-    output_text.see(tk.END)  # Скроллим к последней строке
+def transliterate(text: str) -> str:
+    """Переводит русскую раскладку в английскую."""
+    return text.translate(_TRANSLIT_TABLE)
 
 
-# Добавление названия в буфер. Код парсится, выводится кол-во совпадений в обследованиях
-def action_add_code(event=None):
-    global match_obs
-    global code_buffer
-    user_input = transliterate(entry.get().upper())
-    entry.delete(0, tk.END)     # Чистим ввод
-
-    # Ввод пустой строки расценивается как желание закончить ввод последовательности
-    if user_input == '':
-        action_get_output()
-        return 0
-
-    local_exams = codes_index.get(user_input, set())      # O(1) поиск по индексу
-
-    display_output(f"Введенный код МКБ: {user_input}")
-    display_output(f"Найдено обследований: {len(local_exams)}")
-    match_obs.update(local_exams)   # Выводим подходящее в глобальную переменную
-    code_buffer.append(user_input)
+def _parse_exams(raw: str):
+    """Парсит список обследований из строки CSV (JSON или Python-literal)."""
+    try:
+        return json.loads(raw)
+    except (ValueError, TypeError):
+        return ast.literal_eval(raw)
 
 
+def load_index(csv_path: str = CSV_PATH, cache_path: str = CACHE_PATH) -> dict:
+    """Строит (или загружает из кэша) индекс: код МКБ -> множество обследований."""
+    # Пробуем загрузить кэш, если он свежее CSV
+    if os.path.exists(cache_path) and os.path.exists(csv_path):
+        if os.path.getmtime(cache_path) >= os.path.getmtime(csv_path):
+            try:
+                with open(cache_path, "rb") as f:
+                    return pickle.load(f)
+            except Exception:
+                pass  # кэш битый — перестроим
 
-# Вывод названий, очистка буфера сохраненных кодов МКБ
-def action_get_output():
-    global match_obs
-    global code_buffer
-    output_text.delete("1.0", tk.END)
-    display_output(f"Учтённые коды МКБ:\n{code_buffer}\n")
-    # Выводим каждое уникальное наименование в списке подходящих обследований
-    for i in sorted(match_obs):
-        display_output(f"{i}")
-    # Очищаем список подходящих обследований после вывода
-    match_obs = set()
-    code_buffer = []
-    # Очищаем поле для ввода текста
-    entry.delete(0, tk.END)
+    index: dict[str, set[str]] = {}
+    with open(csv_path, mode="r", newline="", encoding="utf-8") as csvfile:
+        reader = csv.DictReader(csvfile)
+        for row in reader:
+            mkb = row["mkb"]
+            exams = _parse_exams(row["code"])
+            index.setdefault(mkb, set()).update(exams)
 
-# Спасибо tkinter за то, что вынуждает меня изобретать велосипед.
-def copy_to_clipboard():
-    root.clipboard_clear()  # Очищаем буфер обмена
-    text = output_text.get("1.0", tk.END)  # Получаем весь текст из текстового поля
-    root.clipboard_append(text)  # Добавляем текст в буфер обмена
-    root.title("Текст скопирован!")
-    root.after(1000, lambda: root.title(title))
+    # Сохраняем кэш (не критично, если не получится)
+    try:
+        with open(cache_path, "wb") as f:
+            pickle.dump(index, f, protocol=pickle.HIGHEST_PROTOCOL)
+    except Exception:
+        pass
 
-
-# Функция для очистки поля вывода
-def clear_output():
-    global match_obs
-    global code_buffer
-    output_text.delete("1.0", tk.END)          # Очищаем все содержимое поля вывода
-    entry.delete(0, tk.END)                     # Очищаем содержимое ввода
-    match_obs = set()                               # Чистим подходящие обследования
-    code_buffer = []
-    root.title("Список кодов очищен")
-    root.after(1000, lambda: root.title(title))
+    return index
 
 
-# Кнопочки. Просто кнопочки
-button1 = tk.Button(button_frame, text="Дополнить список", command=action_add_code)
-button1.grid(row=0, column=1, padx=20, pady=10)
+class App:
+    def __init__(self, root: tk.Tk, index: dict):
+        self.root = root
+        self.index = index
+        self.match_obs: set[str] = set()
+        self.code_buffer: list[str] = []
 
-button2 = tk.Button(button_frame, text="Вывести названия", command=action_get_output)
-button2.grid(row=0, column=0, padx=20, pady=10)
+        root.title(TITLE)
+        root.geometry("760x720")
+        root.minsize(560, 480)
 
-button3 = tk.Button(button_frame, text="Копировать", command=copy_to_clipboard)
-button3.grid(row=2, column=1, padx=20, pady=10)
+        self._build_ui()
+        self.entry.focus_set()
 
-button4 = tk.Button(button_frame, text="Очистить вывод", command=clear_output)
-button4.grid(row=2, column=0, padx=20, pady=10)
+    # ---------- UI ----------
+    def _build_ui(self):
+        root = self.root
+        root.grid_columnconfigure(0, weight=1)
+        root.grid_rowconfigure(2, weight=1)
 
-# Привязываем клавишу "Enter" к функции on_first_button_click
-root.bind('<Return>', action_add_code)
+        # Верхняя панель: поле ввода + кнопка добавления
+        top = ttk.Frame(root, padding=(10, 10, 10, 0))
+        top.grid(row=0, column=0, sticky="ew")
+        top.grid_columnconfigure(0, weight=1)
 
-# Запускаем основной цикл программы
-root.mainloop()
+        ttk.Label(top, text="Код МКБ:").grid(row=0, column=0, sticky="w")
+        self.entry = ttk.Entry(top)
+        self.entry.grid(row=0, column=1, sticky="ew", padx=(8, 8))
+        self.entry.bind("<Return>", self.action_add_code)
+
+        ttk.Button(top, text="Дополнить список", command=self.action_add_code)\
+            .grid(row=0, column=2)
+
+        # Панель кнопок
+        btns = ttk.Frame(root, padding=(10, 8, 10, 0))
+        btns.grid(row=1, column=0, sticky="ew")
+        ttk.Button(btns, text="Вывести названия", command=self.action_get_output)\
+            .pack(side="left", padx=(0, 8))
+        ttk.Button(btns, text="Копировать", command=self.copy_to_clipboard)\
+            .pack(side="left", padx=(0, 8))
+        ttk.Button(btns, text="Очистить", command=self.clear_output)\
+            .pack(side="left")
+
+        # Поле вывода со скроллбаром
+        out_frame = ttk.Frame(root, padding=10)
+        out_frame.grid(row=2, column=0, sticky="nsew")
+        out_frame.grid_columnconfigure(0, weight=1)
+        out_frame.grid_rowconfigure(0, weight=1)
+
+        self.output_text = tk.Text(out_frame, wrap="word", height=20)
+        self.output_text.grid(row=0, column=0, sticky="nsew")
+
+        scroll = ttk.Scrollbar(out_frame, orient="vertical",
+                               command=self.output_text.yview)
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.output_text.configure(yscrollcommand=scroll.set)
+
+        # Статус-бар
+        self.status_var = tk.StringVar(value="Готово")
+        ttk.Label(root, textvariable=self.status_var, anchor="w",
+                  padding=(10, 4)).grid(row=3, column=0, sticky="ew")
+
+    def _set_status(self, text: str, revert_after: int | None = None):
+        self.status_var.set(text)
+        if revert_after:
+            self.root.after(revert_after, lambda: self.status_var.set("Готово"))
+
+    def display_output(self, text: str):
+        self.output_text.insert(tk.END, text + "\n")
+        self.output_text.see(tk.END)
+
+    # ---------- Действия ----------
+    def action_add_code(self, event=None):
+        raw = self.entry.get().strip()
+        self.entry.delete(0, tk.END)
+
+        # Пустой ввод — показать результат
+        if not raw:
+            self.action_get_output()
+            return "break"
+
+        code = transliterate(raw).upper()
+
+        if code in self.code_buffer:
+            self._set_status(f"Код {code} уже добавлен", revert_after=2000)
+            return "break"
+
+        local_exams = self.index.get(code, set())
+
+        self.display_output(f"Введённый код МКБ: {code}")
+        self.display_output(f"Найдено обследований: {len(local_exams)}")
+
+        self.match_obs.update(local_exams)
+        self.code_buffer.append(code)
+        self._set_status(f"Добавлено: {code} (+{len(local_exams)})")
+        return "break"
+
+    def action_get_output(self):
+        self.output_text.delete("1.0", tk.END)
+        self.display_output(f"Учтённые коды МКБ: {', '.join(self.code_buffer) or '—'}")
+        self.display_output("")
+
+        if not self.match_obs:
+            self.display_output("Ничего не найдено.")
+        else:
+            for name in sorted(self.match_obs):
+                self.display_output(name)
+
+        self.match_obs = set()
+        self.code_buffer = []
+        self.entry.delete(0, tk.END)
+        self._set_status("Вывод сформирован")
+
+    def copy_to_clipboard(self):
+        text = self.output_text.get("1.0", tk.END).strip()
+        if not text:
+            self._set_status("Нечего копировать", revert_after=2000)
+            return
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        self._set_status("Текст скопирован в буфер обмена", revert_after=2000)
+
+    def clear_output(self):
+        self.output_text.delete("1.0", tk.END)
+        self.entry.delete(0, tk.END)
+        self.match_obs = set()
+        self.code_buffer = []
+        self._set_status("Очищено", revert_after=2000)
+
+
+def main():
+    root = tk.Tk()
+    try:
+        index = load_index()
+    except Exception as e:
+        messagebox.showerror(TITLE, f"Не удалось загрузить данные:\n{e}")
+        root.destroy()
+        return
+
+    App(root, index)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
