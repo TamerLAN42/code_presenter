@@ -1,0 +1,4 @@
+.aider*
+build/
+dist/
+main.spec
