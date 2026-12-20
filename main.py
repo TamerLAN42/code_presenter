@@ -25,16 +25,19 @@ root.grid_rowconfigure(2, weight=1)
 output_text = tk.Text(root, width=40, height=20)
 output_text.grid(row=2, column=0, columnspan=2, padx=10, pady=10, sticky='nsew')  # Поле вывода на всю ширину
 
-# Загружаем данные
-codes = []
+# Загружаем данные и строим индекс: код МКБ -> множество обследований.
+# Это устраняет дубликаты и делает поиск O(1) вместо линейного перебора.
+codes_index = {}
 with open('mse_valid.csv', mode='r', newline='', encoding='utf-8') as csvfile:
     csvreader = csv.DictReader(csvfile)
     for row in csvreader:
-        row['code'] = ast.literal_eval(row['code'])
-        codes.append(row)
+        mkb = row['mkb']
+        exams = ast.literal_eval(row['code'])
+        bucket = codes_index.setdefault(mkb, set())
+        bucket.update(exams)
 
-# Инициализируем пустой список для хранения подходящих обследований
-match_obs = []
+# Инициализируем пустое множество для хранения подходящих обследований
+match_obs = set()
 code_buffer = []     # Все введённые коды заносим в список. Потом пользователя лицом будем в это тыкать
 
 # Функция для перевода на английскую раскладку
@@ -75,12 +78,11 @@ def action_add_code(event=None):
         action_get_output()
         return 0
 
-    local_exams = [row['code'] for row in codes if row['mkb'] == user_input]      # Все обследования с тем-же кодом МКБ заносятся в список
-    local_exams = list(sum(local_exams, []))
+    local_exams = codes_index.get(user_input, set())      # O(1) поиск по индексу
 
     display_output(f"Введенный код МКБ: {user_input}")
     display_output(f"Найдено обследований: {len(local_exams)}")
-    match_obs.extend(local_exams)   # Выводим подходящее в глобальную переменную
+    match_obs.update(local_exams)   # Выводим подходящее в глобальную переменную
     code_buffer.append(user_input)
 
 
@@ -92,10 +94,10 @@ def action_get_output():
     output_text.delete("1.0", tk.END)
     display_output(f"Учтённые коды МКБ:\n{code_buffer}\n")
     # Выводим каждое уникальное наименование в списке подходящих обследований
-    for i in list(set(match_obs)):
+    for i in sorted(match_obs):
         display_output(f"{i}")
     # Очищаем список подходящих обследований после вывода
-    match_obs = []
+    match_obs = set()
     code_buffer = []
     # Очищаем поле для ввода текста
     entry.delete(0, tk.END)
@@ -115,7 +117,7 @@ def clear_output():
     global code_buffer
     output_text.delete("1.0", tk.END)          # Очищаем все содержимое поля вывода
     entry.delete(0, tk.END)                     # Очищаем содержимое ввода
-    match_obs = []                                  # Чистим подходящие обследования
+    match_obs = set()                               # Чистим подходящие обследования
     code_buffer = []
     root.title("Список кодов очищен")
     root.after(1000, lambda: root.title(title))
