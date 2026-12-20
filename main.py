@@ -124,7 +124,7 @@ class App:
     def _build_ui(self):
         root = self.root
         root.grid_columnconfigure(0, weight=1)
-        root.grid_rowconfigure(3, weight=1)
+        root.grid_rowconfigure(4, weight=1)
 
         # Шапка
         header = ttk.Frame(root, padding=(16, 14, 16, 4))
@@ -163,10 +163,34 @@ class App:
                    command=self.clear_output)\
             .pack(side="left")
 
+        # Панель учтённых кодов МКБ (отдельно от результатов)
+        codes_frame = ttk.LabelFrame(root, text="Учтённые коды МКБ",
+                                     padding=(10, 6, 10, 8))
+        codes_frame.grid(row=3, column=0, sticky="ew",
+                         padx=16, pady=(10, 0))
+        codes_frame.grid_columnconfigure(0, weight=1)
+
+        self.codes_text = tk.Text(
+            codes_frame,
+            height=3,
+            wrap="word",
+            font=("Consolas", 10),
+            relief="flat",
+            borderwidth=0,
+            padx=8, pady=6,
+            background="#ffffff",
+            foreground="#1f2937",
+            highlightthickness=1,
+            highlightbackground="#d1d5db",
+            highlightcolor="#9ca3af",
+        )
+        self.codes_text.grid(row=0, column=0, sticky="ew")
+        self.codes_text.configure(state="disabled")
+
         # Поле вывода со скроллбаром
         out_frame = ttk.LabelFrame(root, text="Результат",
                                    padding=(10, 8, 10, 10))
-        out_frame.grid(row=3, column=0, sticky="nsew",
+        out_frame.grid(row=4, column=0, sticky="nsew",
                        padx=16, pady=(10, 10))
         out_frame.grid_columnconfigure(0, weight=1)
         out_frame.grid_rowconfigure(0, weight=1)
@@ -197,7 +221,7 @@ class App:
         self.status_var = tk.StringVar(value="Готово")
         ttk.Label(root, textvariable=self.status_var, anchor="w",
                   style="Status.TLabel")\
-            .grid(row=4, column=0, sticky="ew")
+            .grid(row=5, column=0, sticky="ew")
 
     def _set_status(self, text: str, revert_after: int | None = None):
         self.status_var.set(text)
@@ -207,6 +231,13 @@ class App:
     def display_output(self, text: str):
         self.output_text.insert(tk.END, text + "\n")
         self.output_text.see(tk.END)
+
+    def _refresh_codes_view(self):
+        """Обновляет отдельную панель с учтёнными кодами МКБ."""
+        self.codes_text.configure(state="normal")
+        self.codes_text.delete("1.0", tk.END)
+        self.codes_text.insert("1.0", ", ".join(self.code_buffer) or "—")
+        self.codes_text.configure(state="disabled")
 
     # ---------- Действия ----------
     def action_add_code(self, event=None):
@@ -231,13 +262,12 @@ class App:
 
         self.match_obs.update(local_exams)
         self.code_buffer.append(code)
+        self._refresh_codes_view()
         self._set_status(f"Добавлено: {code} (+{len(local_exams)})")
         return "break"
 
     def action_get_output(self):
         self.output_text.delete("1.0", tk.END)
-        self.display_output(f"Учтённые коды МКБ: {', '.join(self.code_buffer) or '—'}")
-        self.display_output("")
 
         if not self.match_obs:
             self.display_output("Ничего не найдено.")
@@ -247,6 +277,7 @@ class App:
 
         self.match_obs = set()
         self.code_buffer = []
+        self._refresh_codes_view()
         self.entry.delete(0, tk.END)
         self._set_status("Вывод сформирован")
 
@@ -264,6 +295,7 @@ class App:
         self.entry.delete(0, tk.END)
         self.match_obs = set()
         self.code_buffer = []
+        self._refresh_codes_view()
         self._set_status("Очищено", revert_after=2000)
 
 
