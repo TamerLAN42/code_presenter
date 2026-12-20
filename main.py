@@ -1,14 +1,10 @@
-import ast
-import csv
+import gzip
 import json
-import os
-import pickle
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 TITLE = "Презентатор обследований МСЭ"
-CSV_PATH = "mse_valid.csv"
-CACHE_PATH = "mse_valid.cache.pkl"
+DATA_PATH = "mse_valid.dat"
 
 # Таблица перевода русской раскладки в английскую (для str.translate)
 _TRANSLIT_TABLE = str.maketrans({
@@ -34,40 +30,16 @@ def transliterate(text: str) -> str:
     return text.translate(_TRANSLIT_TABLE)
 
 
-def _parse_exams(raw: str):
-    """Парсит список обследований из строки CSV (JSON или Python-literal)."""
-    try:
-        return json.loads(raw)
-    except (ValueError, TypeError):
-        return ast.literal_eval(raw)
+def load_index(data_path: str = DATA_PATH) -> dict:
+    """Загружает индекс: код МКБ -> множество обследований из .dat (gzip+JSON)."""
+    with gzip.open(data_path, "rt", encoding="utf-8") as f:
+        payload = json.load(f)
 
-
-def load_index(csv_path: str = CSV_PATH, cache_path: str = CACHE_PATH) -> dict:
-    """Строит (или загружает из кэша) индекс: код МКБ -> множество обследований."""
-    # Пробуем загрузить кэш, если он свежее CSV
-    if os.path.exists(cache_path) and os.path.exists(csv_path):
-        if os.path.getmtime(cache_path) >= os.path.getmtime(csv_path):
-            try:
-                with open(cache_path, "rb") as f:
-                    return pickle.load(f)
-            except Exception:
-                pass  # кэш битый — перестроим
-
-    index: dict[str, set[str]] = {}
-    with open(csv_path, mode="r", newline="", encoding="utf-8") as csvfile:
-        reader = csv.DictReader(csvfile)
-        for row in reader:
-            mkb = row["mkb"]
-            exams = _parse_exams(row["code"])
-            index.setdefault(mkb, set()).update(exams)
-
-    # Сохраняем кэш (не критично, если не получится)
-    try:
-        with open(cache_path, "wb") as f:
-            pickle.dump(index, f, protocol=pickle.HIGHEST_PROTOCOL)
-    except Exception:
-        pass
-
+    exams = payload["exams"]
+    index: dict[str, set[str]] = {
+        mkb: {exams[i] for i in idxs}
+        for mkb, idxs in payload["index"].items()
+    }
     return index
 
 
